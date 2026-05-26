@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>合理用药Override - CDSS决策拒绝权演示器</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <h1>合理用药Override</h1>
+            <p class="subtitle">AI辅助临床决策支持系统 - 可拒绝权演示</p>
+        </header>
+
+        <main class="content">
+            <!-- AI警告展示区 -->
+            <section class="panel" id="ai-warning-panel">
+                <h2>AI审核警告</h2>
+                <div class="warning-card">
+                    <div class="warning-header">
+                        <span class="warning-level" id="warning-level">警告</span>
+                        <span class="drug-name" id="drug-name">头孢曲松钠</span>
+                    </div>
+                    <div class="warning-body">
+                        <div class="info-row">
+                            <label>当前剂量：</label>
+                            <span id="current-dose">2.0g</span>
+                        </div>
+                        <div class="info-row">
+                            <label>单次上限：</label>
+                            <span id="dose-limit">1.0g</span>
+                        </div>
+                        <div class="info-row">
+                            <label>科室：</label>
+                            <span id="department">急诊科</span>
+                        </div>
+                        <div class="ai-suggestion">
+                            <label>AI建议：</label>
+                            <p id="ai-suggestion-text">剂量超出推荐范围，建议降低剂量或分次给药。青霉素类抗生素单次剂量不宜超过1g。</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Override理由输入区 -->
+            <section class="panel" id="override-panel">
+                <h2>Override理由填写</h2>
+                <form id="override-form">
+                    <div class="form-group">
+                        <label>医生工号：</label>
+                        <input type="text" id="doctor-id" value="DOC001" readonly>
+                    </div>
+                    <div class="form-group">
+                        <label>Override理由分类：</label>
+                        <div class="radio-group">
+                            <label class="radio-label">
+                                <input type="radio" name="override-reason" value="patient_individual_diff" checked>
+                                患者个体差异
+                            </label>
+                            <label class="radio-label">
+                                <input type="radio" name="override-reason" value="emergency">
+                                紧急情况
+                            </label>
+                            <label class="radio-label">
+                                <input type="radio" name="override-reason" value="data_lag">
+                                数据滞后
+                            </label>
+                            <label class="radio-label">
+                                <input type="radio" name="override-reason" value="other">
+                                其他
+                            </label>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>补充说明（选填）：</label>
+                        <textarea id="override-text" rows="3" placeholder="请输入补充说明..."></textarea>
+                    </div>
+                    <button type="submit" class="btn-primary">提交Override</button>
+                </form>
+            </section>
+
+            <!-- 审计报告预览区 -->
+            <section class="panel hidden" id="audit-preview-panel">
+                <h2>审计报告预览</h2>
+                <div class="audit-report" id="audit-report">
+                    <div class="report-item">
+                        <label>记录ID：</label>
+                        <span id="record-id">-</span>
+                    </div>
+                    <div class="report-item">
+                        <label>时间戳：</label>
+                        <span id="record-timestamp">-</span>
+                    </div>
+                    <div class="report-item">
+                        <label>医生ID：</label>
+                        <span id="record-doctor">-</span>
+                    </div>
+                    <div class="report-item">
+                        <label>药品：</label>
+                        <span id="record-drug">-</span>
+                    </div>
+                    <div class="report-item">
+                        <label>AI审核级别：</label>
+                        <span id="record-review-level">-</span>
+                    </div>
+                    <div class="report-item">
+                        <label>Override理由：</label>
+                        <span id="record-reason">-</span>
+                    </div>
+                </div>
+                <button id="export-btn" class="btn-secondary">导出JSONL</button>
+            </section>
+        </main>
+
+        <footer class="footer">
+            <p>CDSS决策拒绝权演示器 &copy; 2024</p>
+        </footer>
+    </div>
+
+    <script>
+        // 模拟数据
+        const mockDrugData = {
+            drugName: "头孢曲松钠",
+            currentDose: "2.0g",
+            doseLimit: "1.0g",
+            department: "急诊科",
+            aiSuggestion: "剂量超出推荐范围，建议降低剂量或分次给药。青霉素类抗生素单次剂量不宜超过1g。",
+            reviewLevel: "警告"
+        };
+
+        // 初始化页面数据
+        function initPage() {
+            document.getElementById('drug-name').textContent = mockDrugData.drugName;
+            document.getElementById('current-dose').textContent = mockDrugData.currentDose;
+            document.getElementById('dose-limit').textContent = mockDrugData.doseLimit;
+            document.getElementById('department').textContent = mockDrugData.department;
+            document.getElementById('ai-suggestion-text').textContent = mockDrugData.aiSuggestion;
+        }
+
+        // 提交Override
+        document.getElementById('override-form').addEventListener('submit', async function(e) {
+            e.preventDefault();
+
+            const reasonCategory = document.querySelector('input[name="override-reason"]:checked').value;
+            const reasonText = document.getElementById('override-text').value;
+
+            const requestData = {
+                doctor_id: document.getElementById('doctor-id').value,
+                patient_id: "PAT-" + Math.random().toString(36).substr(2, 6).toUpperCase(),
+                order_id: "ORD-" + Date.now(),
+                ai_suggestion: {
+                    review_level: mockDrugData.reviewLevel,
+                    reason: mockDrugData.aiSuggestion,
+                    confidence: 0.85
+                },
+                override_reason_category: reasonCategory,
+                override_reason_text: reasonText
+            };
+
+            try {
+                const response = await fetch('/api/override', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(requestData)
+                });
+
+                const result = await response.json();
+
+                if (result.success) {
+                    // 显示审计报告预览
+                    document.getElementById('record-id').textContent = result.record_id;
+                    document.getElementById('record-timestamp').textContent = new Date().toLocaleString();
+                    document.getElementById('record-doctor').textContent = requestData.doctor_id;
+                    document.getElementById('record-drug').textContent = mockDrugData.drugName;
+                    document.getElementById('record-review-level').textContent = mockDrugData.reviewLevel;
+                    document.getElementById('record-reason').textContent = getReasonText(reasonCategory);
+
+                    document.getElementById('audit-preview-panel').classList.remove('hidden');
+                }
+            } catch (error) {
+                console.error('提交失败:', error);
+                alert('提交失败，请检查服务是否启动');
+            }
+        });
+
+        // 导出JSONL
+        document.getElementById('export-btn').addEventListener('click', function() {
+            const recordId = document.getElementById('record-id').textContent;
+            const timestamp = document.getElementById('record-timestamp').textContent;
+            const doctorId = document.getElementById('record-doctor').textContent;
+            const drugName = document.getElementById('record-drug').textContent;
+            const reviewLevel = document.getElementById('record-review-level').textContent;
+            const reason = document.getElementById('record-reason').textContent;
+
+            const exportData = {
+                record_id: recordId,
+                timestamp: timestamp,
+                doctor_id: doctorId,
+                drug_name: drugName,
+                review_level: reviewLevel,
+                override_reason: reason
+            };
+
+            const blob = new Blob([JSON.stringify(exportData) + '\n'], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'audit_log.jsonl';
+            a.click();
+            URL.revokeObjectURL(url);
+        });
+
+        function getReasonText(reasonCategory) {
+            const reasons = {
+                'patient_individual_diff': '患者个体差异',
+                'emergency': '紧急情况',
+                'data_lag': '数据滞后',
+                'other': '其他'
+            };
+            return reasons[reasonCategory] || reasonCategory;
+        }
+
+        // 初始化
+        initPage();
+    </script>
+</body>
+</html>

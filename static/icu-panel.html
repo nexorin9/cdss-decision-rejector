@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ICU预警置信度面板 - CDSS决策拒绝权演示器</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body class="dark-theme">
+    <div class="container">
+        <header class="header dark-header">
+            <h1>ICU预警置信度面板</h1>
+            <p class="subtitle">基于NEWS/SOFA评分的置信度分布可视化</p>
+        </header>
+
+        <main class="content">
+            <!-- NEWS评分输入区 -->
+            <section class="panel dark-panel">
+                <h2>NEWS评分因子输入</h2>
+                <form id="news-form" class="factor-form">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>呼吸频率（次/分）：</label>
+                            <input type="number" id="respiration-rate" value="18" min="3" max="50">
+                        </div>
+                        <div class="form-group">
+                            <label>血氧饱和度SpO2（%）：</label>
+                            <input type="number" id="spo2" value="96" min="0" max="100">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>是否吸氧：</label>
+                            <select id="oxygen">
+                                <option value="air">室内空气</option>
+                                <option value="supplemental">吸氧</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>意识状态：</label>
+                            <select id="mental-status">
+                                <option value="alert">清醒</option>
+                                <option value="voice">对声音有反应</option>
+                                <option value="pain">对疼痛有反应</option>
+                                <option value="unresponsive">无反应</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>体温（℃）：</label>
+                            <input type="number" id="temperature" value="36.5" step="0.1" min="30" max="42">
+                        </div>
+                        <div class="form-group">
+                            <label>收缩压（mmHg）：</label>
+                            <input type="number" id="systolic-bp" value="120" min="50" max="250">
+                        </div>
+                    </div>
+                    <button type="submit" class="btn-primary">计算置信度分布</button>
+                </form>
+            </section>
+
+            <!-- 置信度分布图 -->
+            <section class="panel dark-panel">
+                <h2>置信度分布</h2>
+                <div class="confidence-info">
+                    <div class="info-row">
+                        <label>NEWS评分：</label>
+                        <span id="news-score-display">0</span>
+                    </div>
+                    <div class="info-row">
+                        <label>临床分区：</label>
+                        <span id="clinical-zone-display">-</span>
+                    </div>
+                </div>
+                <div class="chart-container">
+                    <canvas id="confidence-chart"></canvas>
+                </div>
+                <div class="zone-legend">
+                    <div class="legend-item critical">
+                        <span class="dot"></span>
+                        <label>危急（>80%）：</label>
+                        <span id="critical-pct">0%</span>
+                    </div>
+                    <div class="legend-item high">
+                        <span class="dot"></span>
+                        <label>高（60-80%）：</label>
+                        <span id="high-pct">0%</span>
+                    </div>
+                    <div class="legend-item medium">
+                        <span class="dot"></span>
+                        <label>中（30-60%）：</label>
+                        <span id="medium-pct">0%</span>
+                    </div>
+                    <div class="legend-item low">
+                        <span class="dot"></span>
+                        <label>低（<30%）：</label>
+                        <span id="low-pct">0%</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 护士响应区 -->
+            <section class="panel dark-panel">
+                <h2>护士响应</h2>
+                <div class="response-buttons">
+                    <button id="btn-confirm" class="btn-response btn-confirm">确认响应</button>
+                    <button id="btn-delay" class="btn-response btn-delay">暂缓确认</button>
+                </div>
+                <div class="response-status" id="response-status"></div>
+            </section>
+        </main>
+
+        <footer class="footer dark-footer">
+            <p>ICU预警置信度面板 &copy; 2024</p>
+        </footer>
+    </div>
+
+    <script>
+        let confidenceChart = null;
+        let currentData = null;
+        const patientId = "ICU-" + Math.random().toString(36).substr(2, 6).toUpperCase();
+
+        // 初始化图表
+        function initChart() {
+            const ctx = document.getElementById('confidence-chart').getContext('2d');
+            confidenceChart = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: ['危急', '高', '中', '低'],
+                    datasets: [{
+                        label: '置信度分布',
+                        data: [0, 0, 0, 0],
+                        backgroundColor: [
+                            'rgba(220, 53, 69, 0.8)',
+                            'rgba(255, 193, 7, 0.8)',
+                            'rgba(23, 162, 184, 0.8)',
+                            'rgba(40, 167, 69, 0.8)'
+                        ],
+                        borderColor: [
+                            'rgba(220, 53, 69, 1)',
+                            'rgba(255, 193, 7, 1)',
+                            'rgba(23, 162, 184, 1)',
+                            'rgba(40, 167, 69, 1)'
+                        ],
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            max: 100,
+                            ticks: {
+                                callback: function(value) {
+                                    return value + '%';
+                                }
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    }
+                }
+            });
+        }
+
+        // 计算NEWS评分
+        function calculateNews() {
+            const factors = {
+                respiration_rate: parseInt(document.getElementById('respiration-rate').value) || 18,
+                spo2: parseInt(document.getElementById('spo2').value) || 96,
+                oxygen: document.getElementById('oxygen').value,
+                mental_status: document.getElementById('mental-status').value,
+                temperature: parseFloat(document.getElementById('temperature').value) || 36.5,
+                systolic_bp: parseInt(document.getElementById('systolic-bp').value) || 120
+            };
+
+            return factors;
+        }
+
+        // 提交表单获取置信度分布
+        document.getElementById('news-form').addEventListener('submit', async function(e) {
+            e.preventDefault();
+
+            const factors = calculateNews();
+
+            try {
+                const response = await fetch('/api/icu-alert', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        nurse_id: "NUR001",
+                        patient_id: patientId,
+                        news_factors: factors
+                    })
+                });
+
+                const result = await response.json();
+
+                if (result.success) {
+                    currentData = result.confidence_distribution;
+                    updateDisplay(result);
+                }
+            } catch (error) {
+                console.error('请求失败:', error);
+                alert('请求失败，请检查服务是否启动');
+            }
+        });
+
+        // 更新显示
+        function updateDisplay(data) {
+            document.getElementById('news-score-display').textContent = data.news_score;
+            document.getElementById('clinical-zone-display').textContent = getZoneText(data.clinical_zone);
+            document.getElementById('clinical-zone-display').className = 'zone-' + data.clinical_zone;
+
+            const critical = data.critical || 0;
+            const high = data.high || 0;
+            const medium = data.medium || 0;
+            const low = data.low || 0;
+
+            document.getElementById('critical-pct').textContent = critical.toFixed(1) + '%';
+            document.getElementById('high-pct').textContent = high.toFixed(1) + '%';
+            document.getElementById('medium-pct').textContent = medium.toFixed(1) + '%';
+            document.getElementById('low-pct').textContent = low.toFixed(1) + '%';
+
+            if (confidenceChart) {
+                confidenceChart.data.datasets[0].data = [critical, high, medium, low];
+                confidenceChart.update();
+            }
+        }
+
+        // 护士响应
+        document.getElementById('btn-confirm').addEventListener('click', async function() {
+            await submitResponse('confirm');
+        });
+
+        document.getElementById('btn-delay').addEventListener('click', async function() {
+            await submitResponse('delay');
+        });
+
+        async function submitResponse(action) {
+            if (!currentData) {
+                alert('请先计算置信度分布');
+                return;
+            }
+
+            const factors = calculateNews();
+
+            try {
+                const response = await fetch('/api/icu-alert', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        nurse_id: "NUR001",
+                        patient_id: patientId,
+                        news_factors: factors,
+                        response_action: action
+                    })
+                });
+
+                const result = await response.json();
+
+                if (result.success) {
+                    document.getElementById('response-status').innerHTML =
+                        '<div class="response-success">响应已记录：' + (action === 'confirm' ? '确认响应' : '暂缓确认') + '</div>';
+                }
+            } catch (error) {
+                console.error('响应提交失败:', error);
+            }
+        }
+
+        function getZoneText(zone) {
+            const zones = {
+                'low': '低风险',
+                'medium': '中风险',
+                'high': '高风险',
+                'critical': '危急'
+            };
+            return zones[zone] || zone;
+        }
+
+        // 初始化
+        initChart();
+    </script>
+
+    <style>
+        .dark-theme {
+            background-color: #1a1a2e;
+            color: #e0e0e0;
+        }
+        .dark-header {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+        }
+        .dark-panel {
+            background-color: #16213e;
+            border: 1px solid #0f3460;
+        }
+        .dark-footer {
+            background-color: #0f3460;
+            color: #a0a0a0;
+        }
+        .factor-form {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .form-row {
+            display: flex;
+            gap: 20px;
+        }
+        .form-row .form-group {
+            flex: 1;
+        }
+        .chart-container {
+            height: 300px;
+            margin: 20px 0;
+        }
+        .confidence-info {
+            display: flex;
+            gap: 30px;
+            margin-bottom: 15px;
+        }
+        .zone-critical { color: #dc3545; }
+        .zone-high { color: #ffc107; }
+        .zone-medium { color: #17a2b8; }
+        .zone-low { color: #28a745; }
+        .zone-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            margin-top: 15px;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .legend-item .dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+        }
+        .legend-item.critical .dot { background-color: #dc3545; }
+        .legend-item.high .dot { background-color: #ffc107; }
+        .legend-item.medium .dot { background-color: #17a2b8; }
+        .legend-item.low .dot { background-color: #28a745; }
+        .response-buttons {
+            display: flex;
+            gap: 15px;
+            margin: 15px 0;
+        }
+        .btn-response {
+            padding: 10px 30px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .btn-confirm {
+            background-color: #28a745;
+            color: white;
+        }
+        .btn-delay {
+            background-color: #ffc107;
+            color: #212529;
+        }
+        .response-success {
+            padding: 10px;
+            background-color: rgba(40, 167, 69, 0.2);
+            border: 1px solid #28a745;
+            border-radius: 4px;
+            color: #28a745;
+        }
+    </style>
+</body>
+</html>

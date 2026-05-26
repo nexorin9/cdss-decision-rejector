@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>审计日志查询 - CDSS决策拒绝权演示器</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <h1>审计日志查询</h1>
+            <p class="subtitle">质控办工作台账 - Override记录查阅</p>
+        </header>
+
+        <main class="content">
+            <!-- 查询条件区 -->
+            <section class="panel">
+                <h2>查询条件</h2>
+                <form id="query-form" class="query-form">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>开始日期：</label>
+                            <input type="date" id="start-date">
+                        </div>
+                        <div class="form-group">
+                            <label>结束日期：</label>
+                            <input type="date" id="end-date">
+                        </div>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>医生ID：</label>
+                            <input type="text" id="doctor-id-filter" placeholder="输入医生ID">
+                        </div>
+                        <div class="form-group">
+                            <label>科室：</label>
+                            <select id="department-filter">
+                                <option value="">全部</option>
+                                <option value="急诊科">急诊科</option>
+                                <option value="内科">内科</option>
+                                <option value="外科">外科</option>
+                                <option value="儿科">儿科</option>
+                                <option value="妇产科">妇产科</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-buttons">
+                        <button type="submit" class="btn-primary">查询</button>
+                        <button type="reset" class="btn-secondary">重置</button>
+                    </div>
+                </form>
+            </section>
+
+            <!-- 结果展示区 -->
+            <section class="panel">
+                <h2>查询结果</h2>
+                <div class="result-info">
+                    <span id="result-count">共 0 条记录</span>
+                    <button id="btn-export" class="btn-export">导出JSONL</button>
+                </div>
+                <table class="data-table" id="result-table">
+                    <thead>
+                        <tr>
+                            <th>时间戳</th>
+                            <th>医生ID</th>
+                            <th>患者ID</th>
+                            <th>药品名称</th>
+                            <th>AI审核级别</th>
+                            <th>Override理由</th>
+                            <th>置信度变化</th>
+                        </tr>
+                    </thead>
+                    <tbody id="result-tbody">
+                        <tr>
+                            <td colspan="7" class="loading">请输入查询条件并点击查询</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </section>
+        </main>
+
+        <footer class="footer">
+            <p>CDSS决策拒绝权演示器 &copy; 2024</p>
+        </footer>
+    </div>
+
+    <script>
+        let queryResults = [];
+
+        // 提交查询
+        document.getElementById('query-form').addEventListener('submit', async function(e) {
+            e.preventDefault();
+
+            const startDate = document.getElementById('start-date').value;
+            const endDate = document.getElementById('end-date').value;
+            const doctorId = document.getElementById('doctor-id-filter').value;
+            const department = document.getElementById('department-filter').value;
+
+            // 构建查询参数
+            const params = new URLSearchParams();
+            if (startDate) params.append('start_time', startDate + 'T00:00:00');
+            if (endDate) params.append('end_time', endDate + 'T23:59:59');
+            if (doctorId) params.append('doctor_id', doctorId);
+            if (department) params.append('department', department);
+
+            try {
+                document.getElementById('result-tbody').innerHTML =
+                    '<tr><td colspan="7" class="loading">查询中...</td></tr>';
+
+                const response = await fetch('/api/override?' + params.toString());
+                queryResults = await response.json();
+
+                renderResults(queryResults);
+            } catch (error) {
+                console.error('查询失败:', error);
+                document.getElementById('result-tbody').innerHTML =
+                    '<tr><td colspan="7" class="error">查询失败，请检查服务是否启动</td></tr>';
+            }
+        });
+
+        // 渲染结果表格
+        function renderResults(results) {
+            const tbody = document.getElementById('result-tbody');
+            document.getElementById('result-count').textContent = '共 ' + results.length + ' 条记录';
+
+            if (results.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="7" class="empty">无匹配记录</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = '';
+            results.forEach(record => {
+                const tr = document.createElement('tr');
+                const aiSug = record.ai_suggestion || {};
+                tr.innerHTML = `
+                    <td>${formatTime(record.timestamp || record.written_at)}</td>
+                    <td>${record.doctor_id || '-'}</td>
+                    <td>${record.patient_id || '-'}</td>
+                    <td>${aiSug.drug_name || '-'}</td>
+                    <td><span class="level-badge ${aiSug.review_level}">${getLevelText(aiSug.review_level)}</span></td>
+                    <td>${getReasonText(record.override_reason_category)}</td>
+                    <td>${record.confidence_change || '-'}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        // 导出JSONL
+        document.getElementById('btn-export').addEventListener('click', function() {
+            if (queryResults.length === 0) {
+                alert('无数据可导出');
+                return;
+            }
+
+            const lines = queryResults.map(r => JSON.stringify(r)).join('\n');
+            const blob = new Blob([lines + '\n'], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'override_audit_' + Date.now() + '.jsonl';
+            a.click();
+            URL.revokeObjectURL(url);
+        });
+
+        function formatTime(timestamp) {
+            if (!timestamp) return '-';
+            try {
+                const d = new Date(timestamp);
+                return d.toLocaleString('zh-CN');
+            } catch {
+                return timestamp;
+            }
+        }
+
+        function getLevelText(level) {
+            const levels = {
+                'block': '拦截',
+                'warning': '警告',
+                'log_only': '仅记录'
+            };
+            return levels[level] || level || '-';
+        }
+
+        function getReasonText(reason) {
+            const reasons = {
+                'patient_individual_diff': '患者个体差异',
+                'emergency': '紧急情况',
+                'data_lag': '数据滞后',
+                'other': '其他'
+            };
+            return reasons[reason] || reason || '-';
+        }
+
+        // 设置默认日期为今天
+        const today = new Date().toISOString().split('T')[0];
+        document.getElementById('start-date').value = today;
+        document.getElementById('end-date').value = today;
+    </script>
+
+    <style>
+        .query-form {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+        .form-row {
+            display: flex;
+            gap: 20px;
+        }
+        .form-row .form-group {
+            flex: 1;
+        }
+        .form-buttons {
+            display: flex;
+            gap: 10px;
+            justify-content: flex-end;
+        }
+        .result-info {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+        .btn-export {
+            padding: 8px 15px;
+            background-color: #28a745;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .loading { color: #666; }
+        .error { color: #dc3545; }
+        .empty { color: #999; }
+        .level-badge {
+            padding: 3px 8px;
+            border-radius: 3px;
+            font-size: 12px;
+        }
+        .level-badge.block {
+            background-color: #dc3545;
+            color: white;
+        }
+        .level-badge.warning {
+            background-color: #ffc107;
+            color: #212529;
+        }
+        .level-badge.log_only {
+            background-color: #17a2b8;
+            color: white;
+        }
+    </style>
+</body>
+</html>

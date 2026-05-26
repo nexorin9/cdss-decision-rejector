@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CDSS配置查询 - CDSS决策拒绝权演示器</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <h1>CDSS场景配置查询</h1>
+            <p class="subtitle">信息科后台 - 各场景阈值配置查看</p>
+        </header>
+
+        <main class="content">
+            <section class="panel">
+                <h2>CDSS场景列表</h2>
+                <table class="data-table" id="config-table">
+                    <thead>
+                        <tr>
+                            <th>场景ID</th>
+                            <th>场景名称</th>
+                            <th>AI审核级别</th>
+                            <th>需Override</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="config-tbody">
+                        <tr>
+                            <td colspan="5" class="loading">加载中...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </section>
+
+            <!-- 详情弹窗 -->
+            <div class="modal hidden" id="detail-modal">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h3 id="modal-title">场景详情</h3>
+                        <button class="btn-close" id="btn-close-modal">&times;</button>
+                    </div>
+                    <div class="modal-body" id="modal-body">
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <footer class="footer">
+            <p>CDSS决策拒绝权演示器 &copy; 2024</p>
+        </footer>
+    </div>
+
+    <script>
+        // 加载配置数据
+        async function loadConfig() {
+            try {
+                const response = await fetch('/api/config');
+                const configList = await response.json();
+
+                const tbody = document.getElementById('config-tbody');
+                tbody.innerHTML = '';
+
+                configList.forEach(config => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `
+                        <td>${config.scene_id}</td>
+                        <td>${config.scene_name}</td>
+                        <td><span class="level-badge ${config.ai_review_level}">${getLevelText(config.ai_review_level)}</span></td>
+                        <td>${config.override_required ? '是' : '否'}</td>
+                        <td><button class="btn-detail" data-scene-id="${config.scene_id}">查看详情</button></td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+
+                // 绑定详情按钮事件
+                document.querySelectorAll('.btn-detail').forEach(btn => {
+                    btn.addEventListener('click', function() {
+                        const sceneId = this.getAttribute('data-scene-id');
+                        showDetail(sceneId, configList);
+                    });
+                });
+            } catch (error) {
+                console.error('加载配置失败:', error);
+                document.getElementById('config-tbody').innerHTML =
+                    '<tr><td colspan="5" class="error">加载失败，请检查服务是否启动</td></tr>';
+            }
+        }
+
+        // 显示详情弹窗
+        function showDetail(sceneId, configList) {
+            const config = configList.find(c => c.scene_id === sceneId);
+            if (!config) return;
+
+            document.getElementById('modal-title').textContent = config.scene_name;
+
+            let conditionsHtml = '<ul>';
+            if (config.manual_confirm_conditions) {
+                const cond = config.manual_confirm_conditions;
+                if (cond.max_dose_days) conditionsHtml += `<li>最大用药天数：${cond.max_dose_days}天</li>`;
+                if (cond.max_single_dose_mg) conditionsHtml += `<li>单次最大剂量：${cond.max_single_dose_mg}mg</li>`;
+                if (cond.requires_culture_result) conditionsHtml += `<li>必须培养结果：${cond.requires_culture_result ? '是' : '否'}</li>`;
+                if (cond.requires_pathology_confirm) conditionsHtml += `<li>病理学确认：${cond.requires_pathology_confirm ? '是' : '否'}</li>`;
+                if (cond.requires_tumor_board_approval) conditionsHtml += `<li>肿瘤会诊：${cond.requires_tumor_board_approval ? '是' : '否'}</li>`;
+                if (cond.max_hb_threshold) conditionsHtml += `<li>血红蛋白阈值：${cond.max_hb_threshold}g/L</li>`;
+                if (cond.requires_crossmatch) conditionsHtml += `<li>交叉配血：${cond.requires_crossmatch ? '是' : '否'}</li>`;
+                if (cond.requires_allergy_check) conditionsHtml += `<li>过敏史核查：${cond.requires_allergy_check ? '是' : '否'}</li>`;
+            }
+            conditionsHtml += '</ul>';
+
+            document.getElementById('modal-body').innerHTML = `
+                <div class="detail-section">
+                    <h4>基本信息</h4>
+                    <div class="detail-row">
+                        <label>场景ID：</label>
+                        <span>${config.scene_id}</span>
+                    </div>
+                    <div class="detail-row">
+                        <label>场景名称：</label>
+                        <span>${config.scene_name}</span>
+                    </div>
+                    <div class="detail-row">
+                        <label>描述：</label>
+                        <span>${config.description}</span>
+                    </div>
+                </div>
+                <div class="detail-section">
+                    <h4>审核配置</h4>
+                    <div class="detail-row">
+                        <label>AI审核级别：</label>
+                        <span class="level-badge ${config.ai_review_level}">${getLevelText(config.ai_review_level)}</span>
+                    </div>
+                    <div class="detail-row">
+                        <label>需Override：</label>
+                        <span>${config.override_required ? '是' : '否'}</span>
+                    </div>
+                </div>
+                <div class="detail-section">
+                    <h4>强制人工确认条件</h4>
+                    ${conditionsHtml}
+                </div>
+                <div class="detail-section">
+                    <h4>备注</h4>
+                    <p>${config.notes}</p>
+                </div>
+            `;
+
+            document.getElementById('detail-modal').classList.remove('hidden');
+        }
+
+        // 关闭弹窗
+        document.getElementById('btn-close-modal').addEventListener('click', function() {
+            document.getElementById('detail-modal').classList.add('hidden');
+        });
+
+        document.getElementById('detail-modal').addEventListener('click', function(e) {
+            if (e.target === this) {
+                this.classList.add('hidden');
+            }
+        });
+
+        function getLevelText(level) {
+            const levels = {
+                'block': '拦截',
+                'warning': '警告',
+                'log_only': '仅记录'
+            };
+            return levels[level] || level;
+        }
+
+        // 初始化加载
+        loadConfig();
+    </script>
+
+    <style>
+        .level-badge {
+            padding: 3px 8px;
+            border-radius: 3px;
+            font-size: 12px;
+        }
+        .level-badge.block {
+            background-color: #dc3545;
+            color: white;
+        }
+        .level-badge.warning {
+            background-color: #ffc107;
+            color: #212529;
+        }
+        .level-badge.log_only {
+            background-color: #17a2b8;
+            color: white;
+        }
+        .btn-detail {
+            padding: 5px 12px;
+            background-color: #2c5aa0;
+            color: white;
+            border: none;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        .modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.5);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+        }
+        .modal.hidden { display: none; }
+        .modal-content {
+            background-color: white;
+            border-radius: 8px;
+            width: 500px;
+            max-width: 90%;
+            max-height: 80vh;
+            overflow-y: auto;
+        }
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 15px 20px;
+            border-bottom: 1px solid #e0e0e0;
+            background-color: #2c5aa0;
+            color: white;
+        }
+        .modal-header h3 { margin: 0; }
+        .btn-close {
+            background: none;
+            border: none;
+            color: white;
+            font-size: 24px;
+            cursor: pointer;
+        }
+        .modal-body { padding: 20px; }
+        .detail-section { margin-bottom: 20px; }
+        .detail-section h4 {
+            margin: 0 0 10px 0;
+            color: #2c5aa0;
+            border-bottom: 1px solid #e0e0e0;
+            padding-bottom: 5px;
+        }
+        .detail-row {
+            display: flex;
+            margin-bottom: 8px;
+        }
+        .detail-row label {
+            width: 120px;
+            font-weight: bold;
+        }
+        .detail-row span { flex: 1; }
+        .detail-section ul { margin: 0; padding-left: 20px; }
+        .detail-section li { margin-bottom: 5px; }
+    </style>
+</body>
+</html>
